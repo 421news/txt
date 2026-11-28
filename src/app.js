@@ -1478,12 +1478,25 @@ export function createApp({
     res.json({ dias: db.prepare('SELECT dia, vistas, visitantes, estimado FROM visitas_dia ORDER BY dia').all().map((d) => ({ ...d, estimado: d.estimado === 1 })) });
   });
 
-  // Estadísticas de los últimos 30 días. Los mods las ven con el costo de moderación; la página pública
-  // (/estadisticas) muestra lo mismo sin el costo.
-  function datosEstadisticas(conCosto) {
+  // Estadísticas por período: 30, 60 o 90 días, o "siempre" (desde el primer día con datos: la primera
+  // publicación o la primera visita contada). Los mods las ven con el costo de moderación; la página
+  // pública (/estadisticas) muestra lo mismo sin el costo. ?periodo= en la URL; 30 por defecto.
+  const PERIODOS_ESTADISTICAS = { 30: 30, 60: 60, 90: 90, siempre: null };
+  function periodoEstadisticas(q) {
+    return Object.hasOwn(PERIODOS_ESTADISTICAS, String(q)) ? String(q) : '30';
+  }
+  function datosEstadisticas(conCosto, periodo = '30') {
     const hoy = diaDe(now());
-    const dias = Array.from({ length: 30 }, (_, i) => diaDe(now() - (29 - i) * DIA));
-    const desde = now() - 31 * DIA;
+    let largo = PERIODOS_ESTADISTICAS[periodo];
+    if (largo == null) {
+      const primerPost = db.prepare('SELECT MIN(created_at) AS t FROM posts').get().t;
+      const primeraVisita = db.prepare('SELECT MIN(dia) AS d FROM visitas_dia').get().d;
+      const inicios = [primerPost != null ? diaDe(primerPost) : null, primeraVisita].filter(Boolean).sort();
+      const inicio = inicios[0] ?? hoy;
+      largo = Math.max(1, Math.round((Date.parse(`${hoy}T12:00:00Z`) - Date.parse(`${inicio}T12:00:00Z`)) / DIA) + 1);
+    }
+    const dias = Array.from({ length: largo }, (_, i) => diaDe(now() - (largo - 1 - i) * DIA));
+    const desde = now() - (largo + 1) * DIA;
     const porDia = (sql, ...args) => Object.fromEntries(db.prepare(sql).all(...args).map((r) => [r.dia, r.n]));
     const diaSql = "strftime('%Y-%m-%d', created_at / 1000, 'unixepoch', '-3 hours')";
     const vistas = porDia('SELECT dia, vistas AS n FROM visitas_dia WHERE dia >= ?', dias[0]);
@@ -1513,7 +1526,7 @@ export function createApp({
     const desdeVisitas = db.prepare('SELECT MIN(dia) AS d FROM visitas_dia WHERE estimado IS NOT 1').get().d;
     const estimados = db.prepare('SELECT dia FROM visitas_dia WHERE estimado = 1').all().map((r) => r.dia);
     return {
-      hoy, total, desdeVisitas, estimados,
+      hoy, total, desdeVisitas, estimados, periodo,
       series: {
         vistas: serie(vistas), visitantes: serie(visitantes), activos: serie(activos),
         publicaciones: serie(publicaciones), respuestas: serie(respuestas), nuevas: serie(nuevas),
@@ -1524,15 +1537,15 @@ export function createApp({
 
   app.get('/mod/estadisticas', (req, res) => {
     if (!esMod(req.user)) return noEncontrado(res);
-    enviar(res, { titulo: 'Estadísticas', indexar: false, cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(true)) });
+    enviar(res, { titulo: 'Estadísticas', indexar: false, cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(true, periodoEstadisticas(req.query.periodo)), { base: '/mod/estadisticas' }) });
   });
 
   // Pública: sin el costo de moderación.
   app.get('/estadisticas', (req, res) =>
     enviar(res, {
       titulo: 'Estadísticas', canonical: '/estadisticas',
-      descripcion: 'Cuánta gente lee y escribe en txt: visitas, usuarios activos, publicaciones y respuestas de los últimos 30 días.',
-      cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(false)),
+      descripcion: 'Cuánta gente lee y escribe en txt: visitas, usuarios activos, publicaciones y respuestas, en los últimos 30, 60 o 90 días o desde el principio.',
+      cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(false, periodoEstadisticas(req.query.periodo)), { base: '/estadisticas' }),
     }),
   );
 

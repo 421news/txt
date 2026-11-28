@@ -1619,6 +1619,31 @@ test('estadísticas públicas: cualquiera las ve, sin nada del costo de moderaci
   assert.ok((await s.texto('/sitemap.xml')).includes('/estadisticas'));
 });
 
+test('estadísticas: períodos de 30, 60 y 90 días y desde siempre', async (t) => {
+  const s = await montar();
+  t.after(s.cerrar);
+  const ana = await s.entrar('ana');
+  await s.pedir('/b/cultura/hilo', { sesion: ana, datos: { asunto: 'Hola', cuerpo: 'algo' } });
+  // La primera publicación, 100 días atrás: "siempre" arranca ese día.
+  s.db.prepare('UPDATE posts SET created_at = created_at - 100 * 86400000').run();
+  const filas = (html) => (html.match(/<tr><td>\d{4}-\d{2}-\d{2}/g) ?? []).length;
+
+  const treinta = await s.texto('/estadisticas');
+  assert.ok(treinta.includes('Últimos 30 días') && filas(treinta) === 30);
+  assert.ok(treinta.includes('href="/estadisticas?periodo=90"') && treinta.includes('href="/estadisticas" aria-current="true"'));
+  for (const n of [60, 90]) {
+    const r = await s.texto(`/estadisticas?periodo=${n}`);
+    assert.ok(r.includes(`Últimos ${n} días`) && filas(r) === n, `${n} días`);
+  }
+  const siempre = await s.texto('/estadisticas?periodo=siempre');
+  assert.ok(siempre.includes('Desde el principio') && filas(siempre) === 101, 'desde la primera publicación hasta hoy');
+  assert.ok((await s.texto('/estadisticas?periodo=7')).includes('Últimos 30 días'), 'un período desconocido vuelve a 30');
+
+  const mod = await s.entrar('mod');
+  const privada = await s.texto('/mod/estadisticas?periodo=60', mod);
+  assert.ok(privada.includes('Últimos 60 días') && privada.includes('href="/mod/estadisticas?periodo=90"') && privada.includes('Costo de moderación'));
+});
+
 test('eliminar desde la publicación: solo el admin ve el botón y el mensaje queda retirado sin pasar por /mod', async (t) => {
   const s = await montar();
   t.after(s.cerrar);

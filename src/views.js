@@ -927,7 +927,9 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
     const ejeX = datos
       .map((d, i) => {
         const ultimo = i === n - 1;
-        if (!(i % 7 === 0 || ultimo) || (!ultimo && n - 1 - i < 4)) return '';
+        // Una fecha cada 7 días en 30; cada 14 o 21 en períodos más largos, para que no se encimen.
+        const cada = 7 * Math.max(1, Math.ceil(n / 35));
+        if (!(i % cada === 0 || ultimo) || (!ultimo && n - 1 - i < cada / 2)) return '';
         const [x, anclaje] = i === 0 ? [x0, 'start'] : ultimo ? [W, 'end'] : [x0 + i * pasoX, 'middle'];
         return `<text x="${f(x)}" y="${H - 4}" text-anchor="${anclaje}">${etiqueta(d.dia)}</text>`;
       })
@@ -943,7 +945,9 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
 
 const usd = (n) => `US$${n.toFixed(2)}`;
 
-export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], series }) {
+const PERIODOS_ESTADISTICAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['siempre', 'Siempre']];
+
+export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], series, periodo = '30' }, { base = '/estadisticas' } = {}) {
   // Sin serie de costo = la página pública (/estadisticas): no se muestra nada del costo de moderación.
   const conCosto = 'costo' in series;
   const ultimo = (k) => series[k][series[k].length - 1]?.n ?? 0;
@@ -961,7 +965,10 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], se
   const orden = ['vistas', 'visitantes', 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
   const estimado = (n, dia) => (estimados.includes(dia) ? `~${n} (estimado)` : String(n));
   const formatos = { costo: usd, vistas: estimado, visitantes: estimado };
-  // Al lado del título: el acumulado de los 30 días. Visitantes únicos y usuarios activos no se suman
+  const dias = series.vistas.length;
+  const rotulo = periodo === 'siempre' ? `Desde el principio (${series.vistas[0]?.dia}, ${dias} días)` : `Últimos ${dias} días`;
+  const enlace = (v) => (v === '30' ? base : `${base}?periodo=${v}`);
+  // Al lado del título: el acumulado del período. Visitantes únicos y usuarios activos no se suman
   // (la misma persona contaría una vez por cada día que entró): para esos va el promedio por día.
   const noSumables = ['visitantes', 'activos'];
   const resumen = (k) => {
@@ -973,7 +980,8 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], se
   };
   const opciones = (k) => ({ formato: formatos[k], resumen: resumen(k), ...(k === 'costo' ? { eje: usd, minPaso: 0.01 } : {}) });
   return html`<h1>Estadísticas</h1>
-<p class="ayuda">Últimos 30 días. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
+<nav class="filtros-top" aria-label="Período"><p><span class="ayuda">Período:</span> ${PERIODOS_ESTADISTICAS.map(([v, n]) => html`<a href="${enlace(v)}"${v === periodo ? raw(' aria-current="true"') : ''}>${n}</a>`)}</p></nav>
+<p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
 <div class="tiles">${tiles.map(([k, v]) => html`<div class="tile"><span class="tile-n">${v.toLocaleString('es-AR')}</span><span class="tile-k">${k}</span></div>`)}</div>
 <div class="graficos">${orden.map((k) => lineas(nombres[k], series[k], opciones(k)))}</div>
 <details class="tabla-datos"><summary>Ver los números</summary>
