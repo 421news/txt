@@ -1290,6 +1290,38 @@ test('estadísticas: cuenta visitas sin bots ni estáticos, activos, y solo la v
   assert.ok(!JSON.stringify(s.db.prepare('SELECT * FROM visitantes_dia').all()).includes('127.0.0.1'));
 });
 
+test('estadísticas: orgánico (pidió /visto.css) y sintético, solo en la vista de mods', async (t) => {
+  const s = await montar();
+  t.after(s.cerrar);
+  const persona = { 'user-agent': 'Mozilla/5.0 (iPhone)' };
+  const scraper = { 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64)' };
+  const portada = await (await fetch(s.base + '/', { headers: persona })).text();
+  assert.ok(portada.includes('<link rel="stylesheet" href="/visto.css">'), 'cada página pide el testigo');
+  const testigo = await fetch(s.base + '/visto.css', { headers: persona });
+  assert.equal(testigo.status, 200);
+  assert.match(testigo.headers.get('content-type'), /text\/css/);
+  assert.equal(testigo.headers.get('cache-control'), 'no-store');
+  await fetch(s.base + '/normas', { headers: persona });
+  await fetch(s.base + '/visto.css', { headers: persona });
+  // El scraper baja dos páginas y nunca el testigo.
+  await fetch(s.base + '/', { headers: scraper });
+  await fetch(s.base + '/normas', { headers: scraper });
+  // Un testigo sin vista contada antes (o de un bot) no suma.
+  await fetch(s.base + '/visto.css', { headers: { 'user-agent': 'Mozilla/5.0 (Windows)' } });
+  await fetch(s.base + '/visto.css', { headers: { 'user-agent': 'Googlebot/2.1' } });
+  const v = s.db.prepare('SELECT vistas, visitantes, vistas_org, visitantes_org FROM visitas_dia').get();
+  assert.deepEqual(v, { vistas: 4, visitantes: 2, vistas_org: 2, visitantes_org: 1 });
+
+  const mod = await s.entrar('mod');
+  const privada = await s.texto('/mod/estadisticas', mod);
+  // (el ingreso del mod también cuenta como vista sintética: es un fetch que no pide el testigo)
+  assert.match(privada, /1<\/span><span class="tile-k">Visitantes orgánicos hoy/);
+  assert.ok(privada.includes('Visitantes sintéticos hoy'));
+  assert.ok(privada.includes('Visitas sintéticas'));
+  const publica = await s.texto('/estadisticas');
+  assert.ok(!/orgánic|sintétic|visto\.css/i.test(publica.replace(/<link rel="stylesheet" href="\/visto\.css">/, '')), 'la pública no muestra la diferencia');
+});
+
 test('guardados: guardar, verlos desde la portada, sacarlos y borrarlos con la cuenta', async (t) => {
   const s = await montar();
   t.after(s.cerrar);

@@ -392,6 +392,21 @@ export function createApp({
   const q_visitante = db.prepare('INSERT OR IGNORE INTO visitantes_dia (dia, h) VALUES (?, ?)');
   const q_sumarVisitante = db.prepare('UPDATE visitas_dia SET visitantes = visitantes + 1 WHERE dia = ?');
   const q_activo = db.prepare('INSERT OR IGNORE INTO actividad_dia (dia, user_id) VALUES (?, ?)');
+  // Orgánico: nunca más que el total del día (una página que el navegador saca de su caché pide
+  // /visto.css sin haber pasado por el contador).
+  const q_vistaOrg = db.prepare('UPDATE visitas_dia SET vistas_org = MIN(vistas, COALESCE(vistas_org, 0) + 1) WHERE dia = ?');
+  const q_visitanteOrg = db.prepare('UPDATE visitantes_dia SET organico = 1 WHERE dia = ? AND h = ? AND organico IS NULL');
+  const q_sumarVisitanteOrg = db.prepare('UPDATE visitas_dia SET visitantes_org = COALESCE(visitantes_org, 0) + 1 WHERE dia = ?');
+  // El primer pedido de cada día rota la sal y borra los hashes del día anterior.
+  function hashVisitante(req, ua) {
+    const dia = diaDe(now());
+    if (sal.dia !== dia) {
+      // Sal nueva cada día; los hashes del día anterior se borran: no se puede reconstruir quién fue.
+      sal = { dia, valor: crypto.randomBytes(16).toString('hex') };
+      db.prepare('DELETE FROM visitantes_dia WHERE dia != ?').run(dia);
+    }
+    return { dia, h: sha256(`${sal.valor}|${req.ip}|${ua}`).slice(0, 16) };
+  }
   // Solo páginas HTML vistas por personas: nada de /static, versión texto, la consulta en vivo ni bots.
   // "Nuevo" desde tu última visita (2026-09-25). Una cookie guarda `desde.ultima`: `ultima` es tu
   // último pedido y `desde`, dónde terminó la visita anterior. Una visita termina tras una hora sin
@@ -431,16 +446,10 @@ export function createApp({
     if (req.method !== 'GET') return;
     const ua = req.get('user-agent') ?? '';
     if (!ua || BOT.test(ua)) return;
-    if (/^\/(static|auth)\/|\.(txt|xml|json)$|\/nuevos$|^\/(robots\.txt|favicon|tema|vista)/.test(req.path)) return;
+    if (/^\/(static|auth)\/|\.(txt|xml|json|css)$|\/nuevos$|^\/(robots\.txt|favicon|tema|vista)/.test(req.path)) return;
     try {
-      const dia = diaDe(now());
-      if (sal.dia !== dia) {
-        // Sal nueva cada día; los hashes del día anterior se borran: no se puede reconstruir quién fue.
-        sal = { dia, valor: crypto.randomBytes(16).toString('hex') };
-        db.prepare('DELETE FROM visitantes_dia WHERE dia != ?').run(dia);
-      }
+      const { dia, h } = hashVisitante(req, ua);
       q_vista.run(dia);
-      const h = sha256(`${sal.valor}|${req.ip}|${ua}`).slice(0, 16);
       if (q_visitante.run(dia, h).changes) q_sumarVisitante.run(dia);
       if (req.user) q_activo.run(dia, req.user.id);
     } catch (err) {
@@ -459,6 +468,24 @@ export function createApp({
       ...(production ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
     });
     next();
+  });
+  // Testigo de tráfico orgánico: cada página lo pide al final (views.js, pagina). Una hoja de estilos
+  // vacía y sin caché: la pide cualquier navegador, aunque tenga los estilos guardados, y no la pide
+  // quien solo baja el HTML (los scrapers del 2026-12-02, que rotaban miles de IPs residenciales).
+  app.get('/visto.css', (req, res) => {
+    res.set({ 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end();
+    const ua = req.get('user-agent') ?? '';
+    if (!ua || BOT.test(ua)) return;
+    try {
+      const { dia, h } = hashVisitante(req, ua);
+      // Solo si esa persona ya tenía una vista contada hoy: si no, no hay total del que descontar.
+      if (!db.prepare('SELECT 1 FROM visitantes_dia WHERE dia = ? AND h = ?').get(dia, h)) return;
+      q_vistaOrg.run(dia);
+      if (q_visitanteOrg.run(dia, h).changes) q_sumarVisitanteOrg.run(dia);
+    } catch (err) {
+      console.error('[estadísticas]', err.message);
+    }
   });
   // Lo que se pide con ?v=<hash> (estaticos.js) no cambia nunca: si cambia el archivo, cambia la
   // dirección. Se guarda un año y el navegador no vuelve a preguntar. Lo que va sin hash (favicon,
@@ -1485,6 +1512,19 @@ export function createApp({
   function periodoEstadisticas(q) {
     return Object.hasOwn(PERIODOS_ESTADISTICAS, String(q)) ? String(q) : '30';
   }
+  // Solo para mods: orgánico (pidió /visto.css) y sintético (el resto), desde el primer día medido.
+  function organico(dias) {
+    const filas = Object.fromEntries(
+      db.prepare('SELECT dia, vistas, visitantes, vistas_org, visitantes_org FROM visitas_dia WHERE dia >= ? AND vistas_org IS NOT NULL').all(dias[0]).map((r) => [r.dia, r]),
+    );
+    const serie = (f) => dias.map((dia) => ({ dia, n: filas[dia] ? f(filas[dia]) : 0 }));
+    return {
+      visitantesOrg: serie((r) => r.visitantes_org ?? 0),
+      visitantesSint: serie((r) => r.visitantes - (r.visitantes_org ?? 0)),
+      vistasOrg: serie((r) => r.vistas_org),
+      vistasSint: serie((r) => r.vistas - r.vistas_org),
+    };
+  }
   function datosEstadisticas(conCosto, periodo = '30') {
     const hoy = diaDe(now());
     let largo = PERIODOS_ESTADISTICAS[periodo];
@@ -1525,12 +1565,13 @@ export function createApp({
     const total = db.prepare("SELECT COUNT(*) AS n FROM users WHERE identidad NOT LIKE 'borrada:%'").get().n;
     const desdeVisitas = db.prepare('SELECT MIN(dia) AS d FROM visitas_dia WHERE estimado IS NOT 1').get().d;
     const estimados = db.prepare('SELECT dia FROM visitas_dia WHERE estimado = 1').all().map((r) => r.dia);
+    const desdeOrganico = conCosto ? db.prepare('SELECT MIN(dia) AS d FROM visitas_dia WHERE vistas_org IS NOT NULL').get().d : null;
     return {
-      hoy, total, desdeVisitas, estimados, periodo,
+      hoy, total, desdeVisitas, desdeOrganico, estimados, periodo,
       series: {
         vistas: serie(vistas), visitantes: serie(visitantes), activos: serie(activos),
         publicaciones: serie(publicaciones), respuestas: serie(respuestas), nuevas: serie(nuevas),
-        ...(conCosto ? { costo: serie(costo) } : {}),
+        ...(conCosto ? { costo: serie(costo), ...organico(dias) } : {}),
       },
     };
   }

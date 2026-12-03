@@ -228,6 +228,7 @@ ${cuerpo}
 </main>
 ${barraAbajo(ctx)}
 <footer class="pie"><a href="/secciones">Secciones</a> · <a href="/normas">Normas</a> · <a href="/formato">Formato</a> · <a href="/texto">Versión texto</a> · <a href="/estadisticas">Estadísticas</a> · <a href="/terminos">Términos</a> · <a href="/privacidad">Privacidad</a>${ctx.codigoUrl ? html` · <a href="${ctx.codigoUrl}">Código fuente</a> (AGPLv3)` : ''}</footer>
+<link rel="stylesheet" href="/visto.css">
 </body>
 </html>`}`;
 }
@@ -947,9 +948,11 @@ const usd = (n) => `US$${n.toFixed(2)}`;
 
 const PERIODOS_ESTADISTICAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['siempre', 'Siempre']];
 
-export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], series, periodo = '30' }, { base = '/estadisticas' } = {}) {
-  // Sin serie de costo = la página pública (/estadisticas): no se muestra nada del costo de moderación.
+export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, estimados = [], series, periodo = '30' }, { base = '/estadisticas' } = {}) {
+  // Sin serie de costo = la página pública (/estadisticas): no se muestra nada del costo de moderación
+  // ni la apertura del tráfico en orgánico y sintético (ahí visitas y visitantes son el total).
   const conCosto = 'costo' in series;
+  const conOrganico = 'vistasOrg' in series;
   const ultimo = (k) => series[k][series[k].length - 1]?.n ?? 0;
   const tiles = [
     ['Usuarios registrados', total],
@@ -957,12 +960,14 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], se
     ['Usuarios activos hoy', ultimo('activos')],
     ['Visitas hoy', ultimo('vistas')],
     ['Visitantes hoy', ultimo('visitantes')],
+    ...(conOrganico ? [['Visitantes orgánicos hoy', ultimo('visitantesOrg')], ['Visitantes sintéticos hoy', ultimo('visitantesSint')]] : []),
     ['Publicaciones hoy', ultimo('publicaciones')],
     ['Respuestas hoy', ultimo('respuestas')],
     ...(conCosto ? [['Costo de moderación hoy', usd(ultimo('costo'))]] : []),
   ];
-  const nombres = { vistas: 'Visitas', visitantes: 'Visitantes únicos', activos: 'Usuarios activos', publicaciones: 'Publicaciones', respuestas: 'Respuestas', nuevas: 'Cuentas nuevas', costo: 'Costo de moderación (US$)' };
-  const orden = ['vistas', 'visitantes', 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
+  const nombres = { vistas: 'Visitas', visitantes: 'Visitantes únicos', activos: 'Usuarios activos', publicaciones: 'Publicaciones', respuestas: 'Respuestas', nuevas: 'Cuentas nuevas', costo: 'Costo de moderación (US$)',
+    visitantesOrg: 'Visitantes orgánicos', visitantesSint: 'Visitantes sintéticos', vistasOrg: 'Visitas orgánicas', vistasSint: 'Visitas sintéticas' };
+  const orden = ['vistas', 'visitantes', ...(conOrganico ? ['visitantesOrg', 'visitantesSint', 'vistasOrg', 'vistasSint'] : []), 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
   const estimado = (n, dia) => (estimados.includes(dia) ? `~${n} (estimado)` : String(n));
   const formatos = { costo: usd, vistas: estimado, visitantes: estimado };
   const dias = series.vistas.length;
@@ -970,7 +975,7 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], se
   const enlace = (v) => (v === '30' ? base : `${base}?periodo=${v}`);
   // Al lado del título: el acumulado del período. Visitantes únicos y usuarios activos no se suman
   // (la misma persona contaría una vez por cada día que entró): para esos va el promedio por día.
-  const noSumables = ['visitantes', 'activos'];
+  const noSumables = ['visitantes', 'activos', 'visitantesOrg', 'visitantesSint'];
   const resumen = (k) => {
     const datos = series[k];
     const suma = datos.reduce((a, d) => a + d.n, 0);
@@ -981,7 +986,7 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, estimados = [], se
   const opciones = (k) => ({ formato: formatos[k], resumen: resumen(k), ...(k === 'costo' ? { eje: usd, minPaso: 0.01 } : {}) });
   return html`<h1>Estadísticas</h1>
 <nav class="filtros-top" aria-label="Período"><p><span class="ayuda">Período:</span> ${PERIODOS_ESTADISTICAS.map(([v, n]) => html`<a href="${enlace(v)}"${v === periodo ? raw(' aria-current="true"') : ''}>${n}</a>`)}</p></nav>
-<p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
+<p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conOrganico ? ` Orgánico = vistas de navegadores que cargaron la página entera (piden /visto.css, un archivo sin caché del final de cada página); sintético = el resto, programas que solo bajan el HTML. Visitas y visitantes son la suma de los dos, lo que muestra la página pública. ${desdeOrganico ? `Se mide desde el ${desdeOrganico}; antes va en 0.` : 'Todavía no hay datos.'}` : ''}${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
 <div class="tiles">${tiles.map(([k, v]) => html`<div class="tile"><span class="tile-n">${v.toLocaleString('es-AR')}</span><span class="tile-k">${k}</span></div>`)}</div>
 <div class="graficos">${orden.map((k) => lineas(nombres[k], series[k], opciones(k)))}</div>
 <details class="tabla-datos"><summary>Ver los números</summary>

@@ -202,7 +202,13 @@ export function openDb(archivo) {
   db.exec(`CREATE TABLE IF NOT EXISTS visitas_dia (dia TEXT PRIMARY KEY, vistas INTEGER NOT NULL DEFAULT 0, visitantes INTEGER NOT NULL DEFAULT 0)`);
   // estimado = 1: día anterior al conteo propio, estimado a partir de los requests que registra Railway.
   agregar('visitas_dia', 'estimado');
+  // Tráfico orgánico (2026-12-03): las vistas y visitantes que además pidieron /visto.css, el archivo
+  // sin caché que cada página pide al final. Los scrapers bajan el HTML y no lo piden: total − orgánico
+  // = sintético. Null en los días anteriores. Solo lo ven los mods; la página pública muestra el total.
+  agregar('visitas_dia', 'vistas_org');
+  agregar('visitas_dia', 'visitantes_org');
   db.exec(`CREATE TABLE IF NOT EXISTS visitantes_dia (dia TEXT NOT NULL, h TEXT NOT NULL, PRIMARY KEY (dia, h))`);
+  agregar('visitantes_dia', 'organico');
   db.exec(`CREATE TABLE IF NOT EXISTS actividad_dia (dia TEXT NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (dia, user_id))`);
   // Historial de usuarios activos anterior a que se contaran las visitas (2026-09-25): se reconstruye con
   // lo que ya está en la base (inicios de sesión, mensajes, rechazos y reportes). Idempotente.
