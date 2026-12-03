@@ -1515,14 +1515,16 @@ export function createApp({
   // Solo para mods: orgánico (pidió /visto.css) y sintético (el resto), desde el primer día medido.
   function organico(dias) {
     const filas = Object.fromEntries(
-      db.prepare('SELECT dia, vistas, visitantes, vistas_org, visitantes_org FROM visitas_dia WHERE dia >= ? AND vistas_org IS NOT NULL').all(dias[0]).map((r) => [r.dia, r]),
+      db.prepare('SELECT dia, vistas, visitantes, vistas_org, visitantes_org FROM visitas_dia WHERE dia >= ?').all(dias[0]).map((r) => [r.dia, r]),
     );
     const serie = (f) => dias.map((dia) => ({ dia, n: filas[dia] ? f(filas[dia]) : 0 }));
+    // Antes de que se midiera (vistas_org null), todo cuenta como orgánico: así el gráfico no se hunde.
+    const medido = (r) => r.vistas_org != null;
     return {
-      visitantesOrg: serie((r) => r.visitantes_org ?? 0),
-      visitantesSint: serie((r) => r.visitantes - (r.visitantes_org ?? 0)),
-      vistasOrg: serie((r) => r.vistas_org),
-      vistasSint: serie((r) => r.vistas - r.vistas_org),
+      visitantesOrg: serie((r) => (medido(r) ? (r.visitantes_org ?? 0) : r.visitantes)),
+      visitantesSint: serie((r) => (medido(r) ? r.visitantes - (r.visitantes_org ?? 0) : 0)),
+      vistasOrg: serie((r) => (medido(r) ? r.vistas_org : r.vistas)),
+      vistasSint: serie((r) => (medido(r) ? r.vistas - r.vistas_org : 0)),
     };
   }
   function datosEstadisticas(conCosto, periodo = '30') {
@@ -1576,9 +1578,15 @@ export function createApp({
     };
   }
 
+  // ?ocultar=organico,sintetico,total: qué líneas no dibujar en Visitas y Visitantes. Sólo valores
+  // conocidos, sin repetir; si pide ocultar las tres, no oculta ninguna.
+  function ocultarCapas(q) {
+    const pedidas = V.CAPAS_TRAFICO.filter((c) => String(q ?? '').split(',').includes(c));
+    return pedidas.length === V.CAPAS_TRAFICO.length ? [] : pedidas;
+  }
   app.get('/mod/estadisticas', (req, res) => {
     if (!esMod(req.user)) return noEncontrado(res);
-    enviar(res, { titulo: 'Estadísticas', indexar: false, cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(true, periodoEstadisticas(req.query.periodo)), { base: '/mod/estadisticas' }) });
+    enviar(res, { titulo: 'Estadísticas', indexar: false, cuerpo: V.estadisticas(res.locals.ctx, datosEstadisticas(true, periodoEstadisticas(req.query.periodo)), { base: '/mod/estadisticas', ocultar: ocultarCapas(req.query.ocultar) }) });
   });
 
   // Pública: sin el costo de moderación.

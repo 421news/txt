@@ -705,6 +705,12 @@ mark { background: var(--fosforo); color: var(--fondo); padding: 0 0.1rem; }
 .grafico .leyenda i { display: inline-block; width: 1.1em; height: 0; border-top: 2px solid var(--fosforo); vertical-align: middle; margin-right: 0.35em; }
 .grafico .leyenda .sintetico i { border-top-color: var(--aviso); }
 .grafico .leyenda .total i { border-top: 2px dashed var(--tenue); }
+.grafico .leyenda a { color: inherit; text-decoration: none; }
+.grafico .leyenda a:hover { background: none; color: var(--texto); }
+.grafico .leyenda .apagada { opacity: 0.45; text-decoration: line-through; }
+/* El área va debajo de la primera línea prendida: si se apaga la orgánica, toma el color de la que queda. */
+.grafico .area.sintetico { fill: var(--aviso); }
+.grafico .area.total { fill: var(--tenue); }
 .tabla-datos { margin-top: 1.4rem; font-size: 0.85rem; }
 .tabla-datos table { width: 100%; overflow-x: auto; display: block; }
 

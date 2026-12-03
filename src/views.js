@@ -864,7 +864,11 @@ ${desacuerdos.length ? html`<ul class="resultados">${desacuerdos.map(fila)}</ul>
 // `datos` es una serie ([{ dia, n }]) o varias superpuestas ([{ nombre, datos, clase }], como en el
 // panel de analíticas de 421): comparten ejes, la primera lleva el área y cada una su color por clase.
 function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLocaleString('es-AR'), resumen = '', minPaso = 1 } = {}) {
-  const capas = datos[0] && 'datos' in datos[0] ? datos : [{ nombre: titulo, datos, clase: '' }];
+  // Una capa con `oculta` no se dibuja ni cuenta para el eje; en la leyenda queda tachada, y si trae
+  // `enlace`, la leyenda es el interruptor (links, sin JS: la página recarga con el eje reajustado).
+  const todas = datos[0] && 'datos' in datos[0] ? datos : [{ nombre: titulo, datos, clase: '' }];
+  const conLeyenda = todas.length > 1;
+  const capas = todas.filter((c) => !c.oculta).length ? todas.filter((c) => !c.oculta) : todas.slice(0, 1);
   const varias = capas.length > 1;
   datos = capas[0].datos;
   const maximo = Math.max(0, ...capas.flatMap((c) => c.datos.map((d) => d.n)));
@@ -950,8 +954,16 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
   };
   const hoy = datos[n - 1]?.n ?? 0;
   return html`<figure class="grafico">
-  <figcaption><strong>${titulo}</strong> <span class="ayuda">${varias ? '' : `hoy ${formato(hoy)} · `}máximo ${formato(maximo)}${resumen ? ` · ${resumen}` : ''}</span>${
-    varias ? html`<span class="leyenda">${capas.map((c) => html`<span class="${c.clase}"><i aria-hidden="true"></i>${c.nombre}: hoy ${formato(c.datos[n - 1]?.n ?? 0)}</span>`)}</span>` : ''
+  <figcaption><strong>${titulo}</strong> <span class="ayuda">${conLeyenda ? '' : `hoy ${formato(hoy)} · `}máximo ${formato(maximo)}${resumen ? ` · ${resumen}` : ''}</span>${
+    conLeyenda
+      ? html`<span class="leyenda">${todas.map((c) => {
+          const texto = html`<i aria-hidden="true"></i>${c.nombre}: hoy ${formato(c.datos[n - 1]?.n ?? 0)}`;
+          const clase = `${c.clase}${c.oculta ? ' apagada' : ''}`;
+          return c.enlace
+            ? html`<a href="${c.enlace}" class="${clase}" aria-pressed="${c.oculta ? 'false' : 'true'}" title="${c.oculta ? 'Mostrar' : 'Ocultar'}">${texto}</a>`
+            : html`<span class="${clase}">${texto}</span>`;
+        })}</span>`
+      : ''
   }</figcaption>
   ${raw(dibujar(1000, 200, 'ancho') + dibujar(600, 170, 'angosto'))}
 </figure>`;
@@ -961,7 +973,9 @@ const usd = (n) => `US$${n.toFixed(2)}`;
 
 const PERIODOS_ESTADISTICAS = [['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['siempre', 'Siempre']];
 
-export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, estimados = [], series, periodo = '30' }, { base = '/estadisticas' } = {}) {
+export const CAPAS_TRAFICO = ['organico', 'sintetico', 'total'];
+
+export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, estimados = [], series, periodo = '30' }, { base = '/estadisticas', ocultar = [] } = {}) {
   // Sin serie de costo = la página pública (/estadisticas): no se muestra nada del costo de moderación
   // ni la apertura del tráfico en orgánico y sintético (ahí visitas y visitantes son el total).
   const conCosto = 'costo' in series;
@@ -983,6 +997,17 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, est
   // Gráficos: en la vista de mods, visitas y visitantes superponen orgánico, sintético y el total.
   // La tabla sigue teniendo una columna por serie.
   const graficos = ['vistas', 'visitantes', 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
+  // Cada línea se prende y apaga desde la leyenda (?ocultar=organico,sintetico,total, vale para los dos
+  // gráficos y se conserva al cambiar de período). La última que queda prendida no se puede apagar.
+  const conQuery = (periodoV, ocultas) => {
+    const q = [periodoV !== '30' ? `periodo=${periodoV}` : '', ocultas.length ? `ocultar=${ocultas.join(',')}` : ''].filter(Boolean).join('&');
+    return q ? `${base}?${q}` : base;
+  };
+  const alternar = (c) => {
+    const ocultas = ocultar.includes(c) ? ocultar.filter((x) => x !== c) : [...ocultar, c];
+    if (ocultas.length >= CAPAS_TRAFICO.length) return null;
+    return conQuery(periodo, CAPAS_TRAFICO.filter((x) => ocultas.includes(x)));
+  };
   const capas = (k) => {
     const [org, sint] = k === 'vistas' ? ['vistasOrg', 'vistasSint'] : ['visitantesOrg', 'visitantesSint'];
     const g = k === 'vistas' ? 'as' : 'os';
@@ -990,14 +1015,14 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, est
       { nombre: `Orgánic${g}`, datos: series[org], clase: 'organico' },
       { nombre: `Sintétic${g}`, datos: series[sint], clase: 'sintetico' },
       { nombre: 'Total', datos: series[k], clase: 'total' },
-    ];
+    ].map((c) => ({ ...c, oculta: ocultar.includes(c.clase), enlace: alternar(c.clase) }));
   };
   const orden = ['vistas', 'visitantes', ...(conOrganico ? ['visitantesOrg', 'visitantesSint', 'vistasOrg', 'vistasSint'] : []), 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
   const estimado = (n, dia) => (estimados.includes(dia) ? `~${n} (estimado)` : String(n));
   const formatos = { costo: usd, vistas: estimado, visitantes: estimado };
   const dias = series.vistas.length;
   const rotulo = periodo === 'siempre' ? `Desde el principio (${series.vistas[0]?.dia}, ${dias} días)` : `Últimos ${dias} días`;
-  const enlace = (v) => (v === '30' ? base : `${base}?periodo=${v}`);
+  const enlace = (v) => conQuery(v, ocultar);
   // Al lado del título: el acumulado del período. Visitantes únicos y usuarios activos no se suman
   // (la misma persona contaría una vez por cada día que entró): para esos va el promedio por día.
   const noSumables = ['visitantes', 'activos', 'visitantesOrg', 'visitantesSint'];
@@ -1011,7 +1036,7 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, est
   const opciones = (k) => ({ formato: formatos[k], resumen: resumen(k), ...(k === 'costo' ? { eje: usd, minPaso: 0.01 } : {}) });
   return html`<h1>Estadísticas</h1>
 <nav class="filtros-top" aria-label="Período"><p><span class="ayuda">Período:</span> ${PERIODOS_ESTADISTICAS.map(([v, n]) => html`<a href="${enlace(v)}"${v === periodo ? raw(' aria-current="true"') : ''}>${n}</a>`)}</p></nav>
-<p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conOrganico ? ` Orgánico = vistas de navegadores que cargaron la página entera (piden /visto.css, un archivo sin caché del final de cada página); sintético = el resto, programas que solo bajan el HTML. Visitas y visitantes son la suma de los dos, lo que muestra la página pública. ${desdeOrganico ? `Se mide desde el ${desdeOrganico}; antes va en 0.` : 'Todavía no hay datos.'}` : ''}${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
+<p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conOrganico ? ` Orgánico = vistas de navegadores que cargaron la página entera (piden /visto.css, un archivo sin caché del final de cada página); sintético = el resto, programas que solo bajan el HTML. Visitas y visitantes son la suma de los dos, lo que muestra la página pública. ${desdeOrganico ? `Se mide desde el ${desdeOrganico}; antes cuenta todo como orgánico.` : 'Todavía no se mide: todo cuenta como orgánico.'} Tocá una línea en la leyenda para ocultarla o mostrarla.` : ''}${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
 <div class="tiles">${tiles.map(([k, v]) => html`<div class="tile"><span class="tile-n">${v.toLocaleString('es-AR')}</span><span class="tile-k">${k}</span></div>`)}</div>
 <div class="graficos">${graficos.map((k) => lineas(nombres[k], conOrganico && ['vistas', 'visitantes'].includes(k) ? capas(k) : series[k], opciones(k)))}</div>
 <details class="tabla-datos"><summary>Ver los números</summary>

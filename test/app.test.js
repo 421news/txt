@@ -1321,6 +1321,17 @@ test('estadísticas: orgánico (pidió /visto.css) y sintético, solo en la vist
   // Visitas y visitantes: orgánico, sintético y total superpuestos en el mismo gráfico.
   assert.equal((privada.match(/class="linea sintetico"/g) ?? []).length, 4, 'dos gráficos, cada uno dibujado ancho y angosto');
   assert.ok(privada.includes('class="linea total"') && privada.includes('class="leyenda"'));
+  // Interruptores: la leyenda apaga y prende cada línea; el período se conserva y la última no se apaga.
+  assert.ok(privada.includes('href="/mod/estadisticas?ocultar=sintetico"'));
+  const sinSint = await s.texto('/mod/estadisticas?periodo=60&ocultar=sintetico', mod);
+  assert.ok(!sinSint.includes('class="linea sintetico"') && sinSint.includes('class="linea organico"'));
+  assert.ok(sinSint.includes('class="sintetico apagada"') && sinSint.includes('href="/mod/estadisticas?periodo=60"'), 'volver a prenderla');
+  assert.ok(sinSint.includes('href="/mod/estadisticas?periodo=90&amp;ocultar=sintetico"'), 'el período conserva lo oculto');
+  const soloTotal = await s.texto('/mod/estadisticas?ocultar=organico,sintetico', mod);
+  assert.ok(soloTotal.includes('class="linea total"') && !soloTotal.includes('class="linea organico"'));
+  assert.ok(!/<a href="[^"]*" class="total"/.test(soloTotal), 'la última prendida no se puede apagar');
+  const todas = await s.texto('/mod/estadisticas?ocultar=organico,sintetico,total', mod);
+  assert.ok(todas.includes('class="linea organico"'), 'ocultar las tres = no ocultar ninguna');
   const publica = await s.texto('/estadisticas');
   assert.ok(!/orgánic|sintétic|visto\.css/i.test(publica.replace(/<link rel="stylesheet" href="\/visto\.css">/, '')), 'la pública no muestra la diferencia');
 });
