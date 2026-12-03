@@ -1318,6 +1318,9 @@ test('estadísticas: orgánico (pidió /visto.css) y sintético, solo en la vist
   assert.match(privada, /1<\/span><span class="tile-k">Visitantes orgánicos hoy/);
   assert.ok(privada.includes('Visitantes sintéticos hoy'));
   assert.ok(privada.includes('Visitas sintéticas'));
+  // Visitas y visitantes: orgánico, sintético y total superpuestos en el mismo gráfico.
+  assert.equal((privada.match(/class="linea sintetico"/g) ?? []).length, 4, 'dos gráficos, cada uno dibujado ancho y angosto');
+  assert.ok(privada.includes('class="linea total"') && privada.includes('class="leyenda"'));
   const publica = await s.texto('/estadisticas');
   assert.ok(!/orgánic|sintétic|visto\.css/i.test(publica.replace(/<link rel="stylesheet" href="\/visto\.css">/, '')), 'la pública no muestra la diferencia');
 });

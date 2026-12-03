@@ -693,6 +693,18 @@ mark { background: var(--fosforo); color: var(--fondo); padding: 0 0.1rem; }
 .grafico .punto:hover circle { fill: var(--fosforo); r: 5; }
 .grafico .base { stroke: var(--borde); stroke-width: 1; }
 .grafico text { fill: var(--tenue); font-size: 15px; font-family: var(--mono); }
+/* Series superpuestas (views.js, lineas con capas): orgánico en el color del tema, con área; sintético
+   en ámbar; el total, punteado y tenue. */
+.grafico .linea.sintetico { stroke: var(--aviso); }
+.grafico .punto circle.sintetico { stroke: var(--aviso); }
+.grafico .punto:hover circle.sintetico { fill: var(--aviso); }
+.grafico .linea.total { stroke: var(--tenue); stroke-width: 1.5; stroke-dasharray: 4 5; }
+.grafico .punto circle.total { stroke: var(--tenue); r: 2.5; }
+.grafico .punto:hover circle.total { fill: var(--tenue); r: 4; }
+.grafico .leyenda { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; margin-top: 0.2rem; color: var(--tenue); }
+.grafico .leyenda i { display: inline-block; width: 1.1em; height: 0; border-top: 2px solid var(--fosforo); vertical-align: middle; margin-right: 0.35em; }
+.grafico .leyenda .sintetico i { border-top-color: var(--aviso); }
+.grafico .leyenda .total i { border-top: 2px dashed var(--tenue); }
 .tabla-datos { margin-top: 1.4rem; font-size: 0.85rem; }
 .tabla-datos table { width: 100%; overflow-x: auto; display: block; }
 

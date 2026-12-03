@@ -861,8 +861,13 @@ ${desacuerdos.length ? html`<ul class="resultados">${desacuerdos.map(fila)}</ul>
 // baja de cero entre dos puntos. El detalle de cada día va en <title> sobre un área de toque ancha.
 // Eje vertical en números redondos (0, intermedios y tope), con su valor en un margen a la izquierda.
 // `resumen` = lo que va al lado del título después de "hoy" y "máximo" (el acumulado o el promedio).
+// `datos` es una serie ([{ dia, n }]) o varias superpuestas ([{ nombre, datos, clase }], como en el
+// panel de analíticas de 421): comparten ejes, la primera lleva el área y cada una su color por clase.
 function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLocaleString('es-AR'), resumen = '', minPaso = 1 } = {}) {
-  const maximo = Math.max(0, ...datos.map((d) => d.n));
+  const capas = datos[0] && 'datos' in datos[0] ? datos : [{ nombre: titulo, datos, clase: '' }];
+  const varias = capas.length > 1;
+  datos = capas[0].datos;
+  const maximo = Math.max(0, ...capas.flatMap((c) => c.datos.map((d) => d.n)));
   // Paso redondo (1, 2, 2,5 o 5 por potencia de 10) para unas 3 divisiones, nunca menor que `minPaso`
   // (1 en los conteos, que no tienen medios; 0,01 en dólares).
   const bruto = Math.max(maximo, minPaso) / 3;
@@ -886,7 +891,9 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
     const ancho = W - x0;
     const pasoX = ancho / Math.max(1, n - 1);
     const yDe = (v) => base - (v / max) * (base - arriba);
-    const pts = datos.map((d, i) => [x0 + i * pasoX, yDe(d.n)]);
+    const f = (v) => v.toFixed(1);
+    const trazar = (serie) => {
+    const pts = serie.map((d, i) => [x0 + i * pasoX, yDe(d.n)]);
     // Pendientes monótonas.
     const dx = pts.slice(1).map((p, i) => p[0] - pts[i][0]);
     const pend = pts.slice(1).map((p, i) => (p[1] - pts[i][1]) / dx[i]);
@@ -902,7 +909,6 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
       const h = a * a + b * b;
       if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * pend[i]; m[i + 1] = t * b * pend[i]; }
     }
-    const f = (v) => v.toFixed(1);
     let curva = `M${f(pts[0][0])},${f(pts[0][1])}`;
     for (let i = 0; i < n - 1; i++) {
       const [xa, ya] = pts[i];
@@ -910,11 +916,16 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
       const d = (xb - xa) / 3;
       curva += `C${f(xa + d)},${f(ya + m[i] * d)} ${f(xb - d)},${f(yb - m[i + 1] * d)} ${f(xb)},${f(yb)}`;
     }
-    const area = `${curva}L${f(pts[n - 1][0])},${base}L${f(pts[0][0])},${base}Z`;
+    return { pts, curva, area: `${curva}L${f(pts[n - 1][0])},${base}L${f(pts[0][0])},${base}Z` };
+    };
+    const trazos = capas.map((c) => trazar(c.datos));
+    // Un punto por capa y día; el detalle del día (todas las capas) va en el <title> del área sensible.
     const puntos = datos
       .map((d, i) => {
-        const [x, y] = pts[i];
-        return `<g class="punto"><rect x="${f(x - pasoX / 2)}" y="0" width="${f(pasoX)}" height="${base}" class="hit"/><circle cx="${f(x)}" cy="${f(y)}" r="3.5"/><title>${etiqueta(d.dia)}: ${esc(formato(d.n, d.dia))}</title></g>`;
+        const x = trazos[0].pts[i][0];
+        const circulos = trazos.map((t, k) => `<circle cx="${f(x)}" cy="${f(t.pts[i][1])}" r="3.5"${capas[k].clase ? ` class="${capas[k].clase}"` : ''}/>`).join('');
+        const detalle = varias ? capas.map((c) => `${c.nombre} ${formato(c.datos[i].n, c.datos[i].dia)}`).join(' · ') : formato(d.n, d.dia);
+        return `<g class="punto"><rect x="${f(x - pasoX / 2)}" y="0" width="${f(pasoX)}" height="${base}" class="hit"/>${circulos}<title>${etiqueta(d.dia)}: ${esc(detalle)}</title></g>`;
       })
       .join('');
     // Grilla y valores del eje vertical (el 0 va sobre la línea de base, que se dibuja aparte).
@@ -935,11 +946,13 @@ function lineas(titulo, datos, { formato = (n) => String(n), eje = (n) => n.toLo
         return `<text x="${f(x)}" y="${H - 4}" text-anchor="${anclaje}">${etiqueta(d.dia)}</text>`;
       })
       .join('');
-    return `<svg class="${clase}" viewBox="-4 0 ${W + 8} ${H}" role="img" aria-label="${esc(titulo)}, últimos ${n} días">${ejeY}<line x1="${x0}" y1="${base + 0.5}" x2="${W}" y2="${base + 0.5}" class="base"/><path d="${area}" class="area"/><path d="${curva}" class="linea"/>${puntos}${ejeX}</svg>`;
+    return `<svg class="${clase}" viewBox="-4 0 ${W + 8} ${H}" role="img" aria-label="${esc(titulo)}, últimos ${n} días">${ejeY}<line x1="${x0}" y1="${base + 0.5}" x2="${W}" y2="${base + 0.5}" class="base"/><path d="${trazos[0].area}" class="area${capas[0].clase ? ` ${capas[0].clase}` : ''}"/>${trazos.map((t, k) => `<path d="${t.curva}" class="linea${capas[k].clase ? ` ${capas[k].clase}` : ''}"/>`).join('')}${puntos}${ejeX}</svg>`;
   };
   const hoy = datos[n - 1]?.n ?? 0;
   return html`<figure class="grafico">
-  <figcaption><strong>${titulo}</strong> <span class="ayuda">hoy ${formato(hoy)} · máximo ${formato(maximo)}${resumen ? ` · ${resumen}` : ''}</span></figcaption>
+  <figcaption><strong>${titulo}</strong> <span class="ayuda">${varias ? '' : `hoy ${formato(hoy)} · `}máximo ${formato(maximo)}${resumen ? ` · ${resumen}` : ''}</span>${
+    varias ? html`<span class="leyenda">${capas.map((c) => html`<span class="${c.clase}"><i aria-hidden="true"></i>${c.nombre}: hoy ${formato(c.datos[n - 1]?.n ?? 0)}</span>`)}</span>` : ''
+  }</figcaption>
   ${raw(dibujar(1000, 200, 'ancho') + dibujar(600, 170, 'angosto'))}
 </figure>`;
 }
@@ -967,6 +980,18 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, est
   ];
   const nombres = { vistas: 'Visitas', visitantes: 'Visitantes únicos', activos: 'Usuarios activos', publicaciones: 'Publicaciones', respuestas: 'Respuestas', nuevas: 'Cuentas nuevas', costo: 'Costo de moderación (US$)',
     visitantesOrg: 'Visitantes orgánicos', visitantesSint: 'Visitantes sintéticos', vistasOrg: 'Visitas orgánicas', vistasSint: 'Visitas sintéticas' };
+  // Gráficos: en la vista de mods, visitas y visitantes superponen orgánico, sintético y el total.
+  // La tabla sigue teniendo una columna por serie.
+  const graficos = ['vistas', 'visitantes', 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
+  const capas = (k) => {
+    const [org, sint] = k === 'vistas' ? ['vistasOrg', 'vistasSint'] : ['visitantesOrg', 'visitantesSint'];
+    const g = k === 'vistas' ? 'as' : 'os';
+    return [
+      { nombre: `Orgánic${g}`, datos: series[org], clase: 'organico' },
+      { nombre: `Sintétic${g}`, datos: series[sint], clase: 'sintetico' },
+      { nombre: 'Total', datos: series[k], clase: 'total' },
+    ];
+  };
   const orden = ['vistas', 'visitantes', ...(conOrganico ? ['visitantesOrg', 'visitantesSint', 'vistasOrg', 'vistasSint'] : []), 'activos', 'publicaciones', 'respuestas', 'nuevas', ...(conCosto ? ['costo'] : [])];
   const estimado = (n, dia) => (estimados.includes(dia) ? `~${n} (estimado)` : String(n));
   const formatos = { costo: usd, vistas: estimado, visitantes: estimado };
@@ -988,7 +1013,7 @@ export function estadisticas(ctx, { hoy, total, desdeVisitas, desdeOrganico, est
 <nav class="filtros-top" aria-label="Período"><p><span class="ayuda">Período:</span> ${PERIODOS_ESTADISTICAS.map(([v, n]) => html`<a href="${enlace(v)}"${v === periodo ? raw(' aria-current="true"') : ''}>${n}</a>`)}</p></nav>
 <p class="ayuda">${rotulo}. Visitas contadas en el servidor, sin cookies ni IPs guardadas${desdeVisitas ? `, desde el ${desdeVisitas}` : ''}: antes de esa fecha no hay datos de visitas${estimados.length ? `, salvo ${estimados.join(', ')}, estimado con los requests que registró Railway (marcado con ~)` : ''}. "Usuarios activos" = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.${conOrganico ? ` Orgánico = vistas de navegadores que cargaron la página entera (piden /visto.css, un archivo sin caché del final de cada página); sintético = el resto, programas que solo bajan el HTML. Visitas y visitantes son la suma de los dos, lo que muestra la página pública. ${desdeOrganico ? `Se mide desde el ${desdeOrganico}; antes va en 0.` : 'Todavía no hay datos.'}` : ''}${conCosto ? ' "Costo de moderación" = Claude + Jev, estimado a precio de lista con los tokens de cada mensaje (no incluye pruebas del filtro).' : ''}</p>
 <div class="tiles">${tiles.map(([k, v]) => html`<div class="tile"><span class="tile-n">${v.toLocaleString('es-AR')}</span><span class="tile-k">${k}</span></div>`)}</div>
-<div class="graficos">${orden.map((k) => lineas(nombres[k], series[k], opciones(k)))}</div>
+<div class="graficos">${graficos.map((k) => lineas(nombres[k], conOrganico && ['vistas', 'visitantes'].includes(k) ? capas(k) : series[k], opciones(k)))}</div>
 <details class="tabla-datos"><summary>Ver los números</summary>
 <table class="cruce"><tr><th>Día</th>${orden.map((k) => html`<th>${nombres[k]}</th>`)}</tr>
 ${series.vistas
