@@ -27,7 +27,7 @@ function encabezado(siteName) {
     t(1, `${siteName} · foro de texto de 421`),
     { ...p('Solo texto, pseudoanónimo y moderado. Para publicar o responder, entrá desde la web.'), solo: 'texto' },
     { ...p('Solo texto, pseudoanónimo y moderado. Para escribir desde acá, tu programa de Gemini tiene que usar un certificado vinculado a una cuenta de txt (la primera vez te da un código para pegar en la web).'), solo: 'gemini' },
-    { tipo: 'menu', items: [link('/', 'Portada'), link('/secciones', 'Secciones'), link('/top', 'Más comentadas'), ...BOARDS.map((b) => link(`/b/${b.slug}`, b.nombre)), link('/normas', 'Normas')] },
+    { tipo: 'menu', items: [link('/', 'Portada'), link('/secciones', 'Secciones'), link('/top', 'Más comentadas'), link('/estadisticas', 'Estadísticas'), ...BOARDS.map((b) => link(`/b/${b.slug}`, b.nombre)), link('/normas', 'Normas')] },
     { ...link('/publicar', 'Publicar'), solo: 'gemini' },
     sep(),
   ];
@@ -180,6 +180,39 @@ export function docTop({ siteName, hilos, filtros, kilos = null }) {
   ];
 }
 
+export function docEstadisticas({ siteName, hoy, total, desdeVisitas, estimados = [], series, periodo = '30' }) {
+  // Lista pública explícita: nunca recorrer las claves de series, que en moderación incluyen datos privados.
+  const metricas = [
+    ['vistas', 'Visitas', false], ['visitantes', 'Visitantes', true],
+    ['activos', 'Usuarios activos', true], ['publicaciones', 'Publicaciones', false],
+    ['respuestas', 'Respuestas', false], ['nuevas', 'Cuentas nuevas', false],
+  ];
+  const numero = (n) => n.toLocaleString('es-AR');
+  const valor = (k, n, dias) => `${numero(n)}${['vistas', 'visitantes'].includes(k) && dias.some((d) => estimados.includes(d.dia)) ? ' (estimado)' : ''}`;
+  const dias = series.vistas.length;
+  return [
+    ...encabezado(siteName), t(2, 'Estadísticas'),
+    t(3, 'Período'),
+    ...[['30', '30 días'], ['60', '60 días'], ['90', '90 días'], ['siempre', 'Desde siempre']].map(([v, nombre]) =>
+      link(`/estadisticas${v === '30' ? '' : `?periodo=${v}`}`, `${v === periodo ? '[Actual] ' : ''}${nombre}`)),
+    p(`${periodo === 'siempre' ? 'Desde el principio' : `Últimos ${dias} días`}: ${series.vistas[0]?.dia ?? hoy} al ${hoy} (${dias} días). Fechas de Argentina (UTC−3).`),
+    p(`Visitas contadas en el servidor, sin cookies ni IPs guardadas. ${desdeVisitas ? `Se miden desde el ${desdeVisitas}; antes de esa fecha no hay datos de visitas` : 'Todavía no hay datos de visitas medidas'}${estimados.length ? `, salvo los días estimados con los requests que registró Railway: ${estimados.join(', ')}` : ''}. Los ceros de días no medidos no indican ausencia de visitas.`),
+    p('Usuarios activos = cuentas que entraron al sitio ese día; los días anteriores se reconstruyeron con inicios de sesión, mensajes y reportes.'),
+    t(3, `Hoy · ${hoy}`),
+    p(`Usuarios registrados: ${numero(total)}.`),
+    ...metricas.map(([k, nombre]) => {
+      const ultimo = series[k].slice(-1);
+      return p(`${nombre} hoy: ${valor(k, ultimo[0]?.n ?? 0, ultimo)}.`);
+    }),
+    t(3, 'Resumen del período'),
+    p('Visitantes y usuarios activos se muestran como promedio diario redondeado, no como personas distintas del período. Los promedios incluyen todos los días del período, también los días sin datos.'),
+    ...metricas.map(([k, nombre, promedio]) => {
+      const suma = series[k].reduce((a, d) => a + d.n, 0);
+      return p(`${nombre}: ${promedio ? 'promedio diario' : 'acumulado'} ${valor(k, promedio ? Math.round(suma / (dias || 1)) : suma, series[k])}.`);
+    }),
+  ];
+}
+
 export function docNormas({ siteName }) {
   return [
     ...encabezado(siteName),
@@ -202,6 +235,7 @@ export function docTexto({ siteName, baseUrl, gemini }) {
     link('/b/cultura', 'Una sección'),
     p(`Una publicación: ${baseUrl}/h/NÚMERO.txt`),
     link('/normas', 'Normas'),
+    link('/estadisticas', 'Estadísticas públicas (30, 60, 90 días o desde siempre; sin gráficos)'),
     t(3, 'En la terminal'),
     p('Con curl, wget o httpie, las direcciones de siempre responden en texto:'),
     ...[`curl ${baseUrl}`, `curl ${baseUrl}/b/juegos`, `curl ${baseUrl}/h/1 | less`].map((c) => ({ tipo: 'cita', texto: c })),
@@ -216,7 +250,7 @@ export function docSinTexto({ siteName }) {
   return [
     ...encabezado(siteName),
     t(2, 'Esta página no tiene versión texto'),
-    p('La versión texto está para las páginas de lectura: la portada, el índice de secciones, las más comentadas, cada sección y su archivo, cada publicación, las normas y esta explicación.'),
+    p('La versión texto está para las páginas de lectura: la portada, el índice de secciones, las más comentadas, cada sección y su archivo, cada publicación, las estadísticas públicas (sin gráficos), las normas y esta explicación.'),
     link('/texto', 'Cómo leer txt en texto'),
   ];
 }

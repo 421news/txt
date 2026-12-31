@@ -1,7 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { aGemtext, aTexto, docPortada, docTablon } from '../src/documentos.js';
+import { aGemtext, aTexto, docEstadisticas, docPortada, docTablon } from '../src/documentos.js';
 import { boardBySlug } from '../src/config.js';
+
+test('estadísticas: resumen público, promedios diarios, estimaciones y enlaces traducidos', () => {
+  const dias = ['2027-01-01', '2027-01-02'];
+  const serie = (valores) => valores.map((n, i) => ({ dia: dias[i], n }));
+  const series = {
+    vistas: serie([100, 200]), visitantes: serie([10, 20]), activos: serie([2, 4]),
+    publicaciones: serie([3, 5]), respuestas: serie([7, 11]), nuevas: serie([1, 2]),
+    costo: serie([999, 999]), vistasOrg: serie([999, 999]), tokens: serie([999, 999]),
+  };
+  const bloques = docEstadisticas({ siteName: 'prueba', hoy: dias[1], total: 8, desdeVisitas: dias[1], estimados: [dias[0]], series, periodo: 'siempre' });
+  const gem = aGemtext(bloques, { baseUrl: 'https://prueba' });
+  assert.match(gem, /Desde el principio: 2027-01-01 al 2027-01-02 \(2 días\)/);
+  for (const texto of ['Visitas hoy: 200.', 'Visitantes hoy: 20.', 'Usuarios activos hoy: 4.', 'Publicaciones hoy: 5.', 'Respuestas hoy: 11.',
+    'Visitas: acumulado 300 (estimado).', 'Visitantes: promedio diario 15 (estimado).', 'Usuarios activos: promedio diario 3.',
+    'Publicaciones: acumulado 8.', 'Respuestas: acumulado 18.', 'Cuentas nuevas: acumulado 3.', 'Usuarios registrados: 8.']) assert.ok(gem.includes(texto), texto);
+  assert.match(gem, /Se miden desde el 2027-01-02/);
+  assert.match(gem, /días estimados.*2027-01-01/);
+  assert.match(gem, /^=> \/estadisticas\?periodo=siempre \[Actual\] Desde siempre$/m);
+  assert.doesNotMatch(gem, /999|costo|tokens|orgánico|sintético|\/mod\/|<svg|```/i);
+  const txt = aTexto(bloques, { baseUrl: 'https://prueba' });
+  for (const periodo of ['60', '90', 'siempre']) assert.ok(txt.includes(`/estadisticas.txt?periodo=${periodo}`));
+  assert.ok(txt.includes('https://prueba/estadisticas.txt'));
+  // También sin puntos en las series: no genera NaN ni Infinity.
+  const vacio = aGemtext(docEstadisticas({ siteName: 'prueba', hoy: dias[1], total: 0, series: Object.fromEntries(Object.keys(series).map((k) => [k, []])) }), { baseUrl: 'https://prueba' });
+  assert.match(vacio, /Todavía no hay datos de visitas medidas/);
+  assert.match(vacio, /Usuarios activos: promedio diario 0\./);
+  assert.doesNotMatch(vacio, /NaN|Infinity|undefined/);
+});
 
 for (const listado of ['portada', 'sección', 'archivo']) {
   test(`Gemini: acciones secundarias y separación en ${listado}`, () => {

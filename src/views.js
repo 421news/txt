@@ -1058,6 +1058,7 @@ export function texto(ctx, { gemini } = {}) {
   <li>Una sección: <a href="/b/cultura.txt">${b}/b/cultura.txt</a></li>
   <li>Una publicación: <code>${b}/h/NÚMERO.txt</code></li>
   <li>Normas: <a href="/normas.txt">${b}/normas.txt</a></li>
+  <li>Estadísticas públicas: <a href="/estadisticas.txt">${b}/estadisticas.txt</a> (30, 60, 90 días o desde siempre; sin gráficos).</li>
 </ul>
 <h2>En la terminal</h2>
 <p>Con <code>curl</code>, <code>wget</code> o <code>httpie</code>, las direcciones de siempre responden en texto:</p>

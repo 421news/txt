@@ -985,6 +985,15 @@ test('Gemini: vincular un certificado con un código, responder y publicar en pa
   assert.ok(inicio.includes('=> /secciones Secciones') && inicio.includes('=> /top Más comentadas'));
   assert.ok((await pedir('gemini://localhost/secciones', false)).includes('## Secciones'));
   assert.ok((await pedir('gemini://localhost/top?estado=abiertas', false)).includes('[Actual] Abiertas'));
+  assert.ok(inicio.includes('=> /estadisticas Estadísticas'));
+  const visitasAntes = s.db.prepare('SELECT * FROM visitas_dia ORDER BY dia').all();
+  for (const periodo of ['30', '60', '90', 'siempre', 'invalido']) {
+    const r = await pedir(`gemini://localhost/estadisticas?periodo=${periodo}`, false);
+    assert.match(r, /^20 text\/gemini/);
+    assert.ok(r.includes(`[Actual] ${periodo === 'siempre' ? 'Desde siempre' : `${periodo === 'invalido' ? '30' : periodo} días`}`));
+    assert.doesNotMatch(r, /costo|tokens|orgánico|sintético|\/mod\/estadisticas/i);
+  }
+  assert.deepEqual(s.db.prepare('SELECT * FROM visitas_dia ORDER BY dia').all(), visitasAntes, 'leer Gemini no cuenta visitas');
   assert.ok(!inicio.includes('/h/1/guardar') && !inicio.includes('/p/1/ignorar'));
 
   // La lectura sigue igual y ofrece escribir; la versión texto no.
@@ -1006,6 +1015,14 @@ test('Gemini: vincular un certificado con un código, responder y publicar en pa
   assert.match((await s.pedir('/cuenta/gemini', { sesion: bob, datos: { codigo: codigo.toLowerCase() } })).headers.get('location'), /gemini-ok/);
   assert.match((await s.pedir('/cuenta/gemini', { sesion: ana, datos: { codigo } })).headers.get('location'), /gemini-invalido/);
   assert.ok((await s.texto('/cuenta', bob)).includes('Desvincular'));
+
+  // El certificado vinculado a un mod recibe exactamente las mismas estadísticas públicas.
+  const publico = await pedir('gemini://localhost/estadisticas?periodo=60', false);
+  const vinculado = s.db.prepare('SELECT u.id, u.role FROM users u JOIN gemini_llaves g ON g.user_id = u.id').get();
+  s.db.prepare("UPDATE users SET role = 'mod' WHERE id = ?").run(vinculado.id);
+  assert.equal((await pedir('gemini://localhost/estadisticas?periodo=60')), publico);
+  assert.match(await pedir('gemini://localhost/mod/estadisticas'), /^51 /);
+  s.db.prepare('UPDATE users SET role = ? WHERE id = ?').run(vinculado.role, vinculado.id);
 
   // Las acciones de los listados usan las mismas rutas y la cuenta vinculada.
   const listado = await pedir('gemini://localhost/b/cultura');
@@ -1663,6 +1680,44 @@ test('estadísticas públicas: cualquiera las ve, sin nada del costo de moderaci
   const privada = await s.texto('/mod/estadisticas', mod);
   assert.ok(privada.includes('Costo de moderación hoy') && privada.includes('US$2.00'));
   assert.ok((await s.texto('/sitemap.xml')).includes('/estadisticas'));
+});
+
+test('estadísticas en texto: base vacía, períodos, terminal y privacidad con sesión mod', async (t) => {
+  const s = await montar();
+  t.after(s.cerrar);
+  const { aGemtext } = await import('../src/documentos.js');
+  const vacio = aGemtext(s.documento('/estadisticas', { periodo: 'siempre' }), { baseUrl: 'http://prueba' });
+  assert.match(vacio, /\(1 días\)/);
+  assert.match(vacio, /Visitas hoy: 0\./);
+  assert.match(vacio, /Usuarios registrados: 0\./);
+  assert.match(vacio, /Todavía no hay datos de visitas medidas/);
+  assert.doesNotMatch(vacio, /NaN|Infinity|undefined/);
+  const mod = await s.entrar('mod');
+  await s.pedir('/b/cultura/hilo', { sesion: mod, datos: { asunto: 'Hola', cuerpo: 'algo' } });
+  s.db.prepare("UPDATE posts SET created_at = created_at - 100 * 86400000, mod_model = 'claude-sonnet-5', mod_input_tokens = 1000000").run();
+  for (const [periodo, rotulo] of [['30', 'Últimos 30 días'], ['60', 'Últimos 60 días'], ['90', 'Últimos 90 días'], ['siempre', 'Desde el principio'], ['7', 'Últimos 30 días'], ['constructor', 'Últimos 30 días']]) {
+    const ruta = `/estadisticas.txt?periodo=${periodo}`;
+    const r = await s.pedir(ruta);
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/plain/);
+    const txt = await r.text();
+    assert.ok(txt.includes(rotulo));
+    if (periodo === 'siempre') assert.ok(txt.includes('(101 días)'));
+    assert.ok(txt.includes(`[Actual] ${periodo === 'siempre' ? 'Desde siempre' : `${['7', 'constructor'].includes(periodo) ? '30' : periodo} días`}`));
+    assert.equal(await s.texto(ruta, mod), txt, 'la sesión mod no cambia los datos públicos');
+    assert.doesNotMatch(txt, /costo|tokens|US\$|orgánico|sintético|\/mod\/|<svg/i);
+    for (const agente of ['curl/8.5.0', 'Wget/1.21', 'HTTPie/3.2']) {
+      const terminal = await fetch(`${s.base}/estadisticas?periodo=${periodo}`, { headers: { 'user-agent': agente } });
+      assert.match(terminal.headers.get('content-type'), /^text\/plain/);
+      assert.equal(await terminal.text(), txt);
+    }
+  }
+  assert.equal(s.documento('/mod/estadisticas', {}, { id: 1, role: 'mod' }), null);
+  assert.equal((await s.pedir('/mod/estadisticas.txt', { sesion: mod })).status, 404);
+  assert.ok((await s.texto('/index.txt')).includes('http://prueba/estadisticas.txt'));
+  assert.ok((await s.texto('/texto.txt')).includes('Estadísticas públicas'));
+  assert.ok((await s.texto('/texto')).includes('href="/estadisticas.txt"'));
+  assert.ok((await s.texto('/no-existe.txt')).includes('estadísticas públicas'));
 });
 
 test('estadísticas: períodos de 30, 60 y 90 días y desde siempre', async (t) => {
