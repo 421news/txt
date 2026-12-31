@@ -508,7 +508,7 @@ export function createApp({
     res.vary('User-Agent');
     if (req.method !== 'GET' || !TERMINAL.test(req.get('user-agent') ?? '')) return next();
     const [camino, query] = req.url.split('?');
-    if (/^\/(|b\/[a-z-]+|b\/[a-z-]+\/archivo|h\/\d+|secciones|top|normas|texto)$/.test(camino)) {
+    if (/^\/(|b\/[a-z-]+|b\/[a-z-]+\/archivo|h\/\d+|secciones|top|estadisticas|normas|texto)$/.test(camino)) {
       req.url = D.rutaTxt(camino) + (query ? `?${query}` : '');
     }
     next();
@@ -818,6 +818,7 @@ export function createApp({
     if (ruta === '/guardados' && req.user) return D.docGuardados({ siteName, hilos: q.guardados.all({ yo: req.user.id }) });
     if (ruta === '/secciones') return D.docSecciones({ siteName, cantidades: cantidadesSecciones() });
     if (ruta === '/top') return D.docTop({ siteName, ...datosTop(req) });
+    if (ruta === '/estadisticas') return D.docEstadisticas({ siteName, ...datosEstadisticas(false, periodoEstadisticas(req.query.periodo)) });
     if (ruta === '/normas') return D.docNormas({ siteName });
     if (ruta === '/texto') return D.docTexto({ siteName, baseUrl, gemini: geminiUrl });
     return null;
@@ -942,7 +943,7 @@ export function createApp({
     res.redirect(303, '/cuenta#gemini');
   });
 
-  app.get(['/index.txt', '/b/:board.txt', '/b/:board/archivo.txt', '/h/:id.txt', '/secciones.txt', '/top.txt', '/normas.txt', '/texto.txt'], (req, res) => {
+  app.get(['/index.txt', '/b/:board.txt', '/b/:board/archivo.txt', '/h/:id.txt', '/secciones.txt', '/top.txt', '/estadisticas.txt', '/normas.txt', '/texto.txt'], (req, res) => {
     const ruta = req.path === '/index.txt' ? '/' : req.path.replace(/\.txt$/, '');
     const bloques = documento(req, ruta);
     if (!bloques) return res.status(404).type('text/plain').send('No encontrado.\n');
